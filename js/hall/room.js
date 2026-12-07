@@ -9,10 +9,12 @@ import * as THREE from "three";
 import { SVGLoader } from "three/addons/loaders/SVGLoader.js";
 import { rng, taperTube, limb, MergeBuilder, mat, v3, TAU, makeCanvas, canvasTexture } from "./util.js";
 import { stoneWall, flagstones, darkWood, emberLog, rug, bannerCloth, windowCookie } from "./textures.js";
-import { flameMaterial, moonbeamMaterial, nightSkyMaterial, particleMaterial, particles, PARTICLE_MODES } from "./shaders.js";
+import { flameMaterial, moonbeamMaterial, particleMaterial, particles, PARTICLE_MODES } from "./shaders.js";
 
 export const HALF = 10;
 export const HEIGHT = 10;
+/** The window in the back wall, which opens onto the meadow outside. */
+export const WINDOW = { x: -6, halfWidth: 0.95, sill: 2.2, spring: 5.5, apex: 6.7 };
 
 export function createRoom({ githubUser = "" } = {}) {
   const room = new THREE.Group();
@@ -57,7 +59,7 @@ export function createRoom({ githubUser = "" } = {}) {
     [[-HALF, HEIGHT / 2, 0], [0, Math.PI / 2, 0]],
     [[HALF, HEIGHT / 2, 0], [0, -Math.PI / 2, 0]],
   ];
-  walls.forEach(([p, r]) => add(room, new THREE.PlaneGeometry(HALF * 2, HEIGHT), wallMat, p, r, { cast: false }));
+  walls.forEach(([p, r], i) => add(room, i === 0 ? backWall() : new THREE.PlaneGeometry(HALF * 2, HEIGHT), wallMat, p, r, { cast: false }));
 
   // skirting plinth and gilded cornice around the hall
   for (const [p, r] of walls) {
@@ -198,7 +200,7 @@ export function createRoom({ githubUser = "" } = {}) {
   const win = new THREE.Group();
   win.position.set(-6, 0, -HALF);
   room.add(win);
-  const W2 = 0.95, SILL = 2.2, SPRING = 5.5, APEX = 6.7;
+  const { halfWidth: W2, sill: SILL, spring: SPRING, apex: APEX } = WINDOW;
   const winPath = (w) => {
     const p = new THREE.Path();
     p.moveTo(-w, SILL); p.lineTo(-w, SPRING);
@@ -211,15 +213,10 @@ export function createRoom({ githubUser = "" } = {}) {
   frameShape.moveTo(-1.45, SILL - 0.35); frameShape.lineTo(1.45, SILL - 0.35); frameShape.lineTo(1.45, APEX + 0.6); frameShape.lineTo(-1.45, APEX + 0.6); frameShape.closePath();
   frameShape.holes.push(winPath(W2));
   add(win, new THREE.ExtrudeGeometry(frameShape, { depth: 0.55, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2, curveSegments: 24 }), carvedStone, [0, 0, 0.02]);
-  // reveal (deep jambs give the wall thickness)
-  const sky = nightSkyMaterial();
-  flames.push(sky);
-  const skyMesh = add(win, new THREE.PlaneGeometry(2 * W2 + 0.1, APEX - SILL + 0.2), sky, [0, (APEX + SILL) / 2, 0.01], [0, 0, 0], { cast: false, receive: false });
-  skyMesh.renderOrder = -1;
   // leaded glass: diamond lattice over a faint tint
   const [lc, lx] = makeCanvas(256, 1024);
   lx.fillStyle = "rgba(120,150,200,.10)"; lx.fillRect(0, 0, 256, 1024);
-  lx.strokeStyle = "rgba(10,10,14,.95)"; lx.lineWidth = 3;
+  lx.strokeStyle = "rgba(10,10,14,.8)"; lx.lineWidth = 2;
   for (let k = -1024; k < 1280; k += 48) {
     lx.beginPath(); lx.moveTo(k, 0); lx.lineTo(k + 1024, 1024); lx.stroke();
     lx.beginPath(); lx.moveTo(k + 1024, 0); lx.lineTo(k, 1024); lx.stroke();
@@ -652,4 +649,22 @@ function chandelier(iron, gold) {
   light.shadow.camera.near = 0.2;
   group.add(light);
   return { group, flames, light };
+}
+
+/**
+ * The back wall, a plane with an opening behind the window frame so the meadow
+ * outside shows through. UVs match a plain PlaneGeometry so the stonework lines up.
+ */
+function backWall() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-HALF, -HEIGHT / 2); shape.lineTo(HALF, -HEIGHT / 2); shape.lineTo(HALF, HEIGHT / 2); shape.lineTo(-HALF, HEIGHT / 2); shape.closePath();
+  const { x, halfWidth, sill, apex } = WINDOW;
+  const hole = new THREE.Path();
+  const x0 = x - halfWidth - 0.3, x1 = x + halfWidth + 0.3, y0 = sill - 0.2 - HEIGHT / 2, y1 = apex + 0.4 - HEIGHT / 2;
+  hole.moveTo(x0, y0); hole.lineTo(x0, y1); hole.lineTo(x1, y1); hole.lineTo(x1, y0); hole.closePath();
+  shape.holes.push(hole);
+  const geo = new THREE.ShapeGeometry(shape);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + HALF) / (HALF * 2), (pos.getY(i) + HEIGHT / 2) / HEIGHT);
+  return geo;
 }

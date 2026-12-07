@@ -332,28 +332,50 @@ export function moonbeamMaterial() {
 }
 
 /** The night seen through the window: moon, drifting clouds, stars. */
-export function nightSkyMaterial() {
+/**
+ * The night sky over the meadow, painted on the inside of a dome around the
+ * hall: a gradient to a pale horizon, twinkling stars, drifting cloud and a
+ * full moon in the direction `moonDir`.
+ */
+export function nightSkyMaterial(moonDir) {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: UV_VERT,
+    uniforms: { uTime: { value: 0 }, uMoon: { value: moonDir.clone().normalize() } },
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
     fragmentShader: /* glsl */ `
       ${NOISE}
       uniform float uTime;
-      varying vec2 vUv;
+      uniform vec3 uMoon;
+      varying vec3 vDir;
       void main() {
-        vec2 uv = vUv;
-        vec3 col = mix(vec3(0.02, 0.03, 0.08), vec3(0.08, 0.12, 0.26), uv.y);
-        float stars = step(0.996, hash(floor(uv * vec2(220.0, 420.0)))) * (0.5 + 0.5 * sin(uTime * 2.0 + uv.x * 90.0));
-        col += stars * 0.8;
-        vec2 m = vec2(0.66, 0.74);
-        float d = length((uv - m) * vec2(1.0, 2.0));
-        float moon = smoothstep(0.1, 0.092, d);
-        float craters = fbm(uv * 30.0) * 0.25;
-        col = mix(col, vec3(0.92, 0.94, 1.0) - craters, moon);
-        col += vec3(0.5, 0.6, 0.9) * exp(-d * 9.0) * 0.8;
-        float clouds = smoothstep(0.45, 0.8, fbm(vec2(uv.x * 2.5 + uTime * 0.012, uv.y * 5.0)));
-        col = mix(col, vec3(0.16, 0.18, 0.26) + exp(-d * 5.0) * 0.4, clouds * 0.75);
-        gl_FragColor = vec4(col * 1.4, 1.0);
+        vec3 d = normalize(vDir);
+        float y = d.y;
+        float az = atan(d.z, d.x);
+        vec3 col = mix(vec3(0.16, 0.20, 0.34), vec3(0.012, 0.018, 0.06), smoothstep(-0.02, 0.55, y));
+        // stars, fading into the haze above the horizon
+        vec2 sp = vec2(az * 190.0, asin(clamp(y, -1.0, 1.0)) * 190.0);
+        vec2 cell = floor(sp);
+        float h = hash(cell);
+        float star = step(0.993, h) * smoothstep(0.35, 0.05, length(fract(sp) - 0.5));
+        col += star * (0.55 + 0.45 * sin(uTime * 1.7 + h * 60.0)) * smoothstep(0.04, 0.25, y) * 1.4;
+        // the moon, its craters and halo
+        float a = acos(clamp(dot(d, uMoon), -1.0, 1.0));
+        vec3 side = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)));
+        vec3 up = cross(side, uMoon);
+        vec2 mp = vec2(dot(d, side), dot(d, up)) / 0.05;
+        float disk = smoothstep(0.05, 0.046, a);
+        col = mix(col, vec3(1.0, 1.0, 0.96) * (1.15 - fbm(mp * 3.0 + 4.0) * 0.35), disk);
+        col += vec3(0.45, 0.55, 0.85) * exp(-a * 9.0) * 0.55;
+        // slow cloud, lit from behind near the moon
+        float clouds = smoothstep(0.5, 0.85, fbm(vec2(az * 3.0 + uTime * 0.006, y * 9.0)));
+        col = mix(col, vec3(0.10, 0.12, 0.2) + exp(-a * 5.0) * 0.45, clouds * 0.7 * smoothstep(0.02, 0.2, y));
+        gl_FragColor = vec4(col, 1.0);
       }`,
   });
 }

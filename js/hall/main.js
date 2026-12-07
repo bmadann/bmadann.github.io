@@ -1,6 +1,7 @@
 /*
  * The Great Hall: a 3D home page. Builds the scene, runs the render loop and
- * handles looking around, hovering and choosing swords.
+ * handles looking around, hovering and choosing swords, and the karts racing
+ * in the meadow outside the window.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -8,7 +9,9 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { createRoom, HALF, HEIGHT } from "./room.js";
+import { createRoom, HALF, HEIGHT, WINDOW } from "./room.js";
+import { createMeadow, MEADOW_URL } from "./meadow.js";
+import { KART_DATA } from "./kartdata.js";
 import { createTable, TABLE_TOP, SWORD_RING } from "./table3d.js";
 import { createSword, updateSword } from "./swords3d.js";
 import { TAU } from "./util.js";
@@ -62,7 +65,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x050304);
 scene.fog = new THREE.FogExp2(0x0a0608, 0.018);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 60);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 220);
 const HOME = small
   ? { pos: new THREE.Vector3(0, 5.2, 8.8), target: new THREE.Vector3(0, 1.4, -0.2) }
   : { pos: new THREE.Vector3(0, 5.0, 7.6), target: new THREE.Vector3(0, 1.35, -0.3) };
@@ -90,6 +93,9 @@ await Promise.all(["700 40px Cinzel", "400 40px 'Pirata One'"].map((f) => docume
 const { room, animated, flames, lights, crest } = createRoom({ githubUser: OWNER.github });
 scene.add(room);
 
+const meadow = createMeadow(KART_DATA);
+scene.add(meadow.group);
+
 const table = await createTable(SWORDS, ELEMENTS, OWNER.name);
 scene.add(table);
 
@@ -113,7 +119,7 @@ scene.add(hoverLight);
 {
   renderer.shadowMap.needsUpdate = true;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const hide = swords.map((s) => s.root);
+  const hide = [...swords.map((s) => s.root), meadow.group];
   hide.forEach((o) => (o.visible = false));
   const envScene = scene;
   const rt = pmrem.fromScene(envScene, 0.02, 0.1, 40);
@@ -162,7 +168,7 @@ const VIEWS = {
   table: () => [HOME.pos, HOME.target],
   above: () => [new THREE.Vector3(0, 6.1, 1.5), new THREE.Vector3(0, TABLE_TOP, 0.1)],
   hearth: () => [new THREE.Vector3(0, 4.3, -2.4), new THREE.Vector3(0, 4.9, -HALF)],
-  window: () => [new THREE.Vector3(-2.6, 2.6, -4.2), new THREE.Vector3(-6, 4.2, -HALF)],
+  window: () => [new THREE.Vector3(-5.2, 5.0, -6.4), new THREE.Vector3(-6.3, 3.4, -HALF - 1)],
   armour: () => {
     const [x, z] = armourCorners[armourIndex++ % 4];
     const target = new THREE.Vector3(x, 1.6, z);
@@ -248,6 +254,51 @@ function chooseCrest() {
   document.body.style.setProperty("--glow", "#ecc96a");
   setTimeout(() => { window.location.href = GITHUB_URL; }, reduceMotion ? 150 : 1250);
 }
+
+/* The karts outside: only pickable where the window shows them. */
+let kartHovered = null;
+function seenThroughWindow(point) {
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  if (d.z >= 0) return false;
+  const k = (-HALF - o.z) / d.z;
+  const x = o.x + d.x * k, y = o.y + d.y * k;
+  return point.z < -HALF && Math.abs(x - WINDOW.x) < WINDOW.halfWidth && y > WINDOW.sill && y < WINDOW.apex;
+}
+function pickKart() {
+  const hit = raycaster.intersectObjects(meadow.hitTargets, false).find((h) => seenThroughWindow(h.point));
+  return hit ? hit.object.userData.kart : null;
+}
+function setKartHover(kart) {
+  if (chosen || kart === kartHovered) return;
+  kartHovered = kart;
+  meadow.setHover(kart);
+  if (kart) {
+    const d = kart.driver;
+    ui.labelElement.textContent = `${d.name} · ${d.time.toFixed(2)} s lap`;
+    ui.labelTitle.textContent = "Evolving the Perfect Lap";
+    ui.label.style.setProperty("--glow", d.color);
+    ui.label.classList.add("is-visible");
+    renderer.domElement.style.cursor = "pointer";
+  } else if (!hovered && !crestHovered) {
+    ui.label.classList.remove("is-visible");
+    renderer.domElement.style.cursor = "";
+  }
+}
+function chooseKart(kart) {
+  if (chosen) return;
+  setKartHover(kart);
+  chosen = "kart";
+  // lean in to the window, looking down at the kart
+  const focus = kart.root.getWorldPosition(new THREE.Vector3());
+  const sill = new THREE.Vector3(WINDOW.x, (WINDOW.sill + WINDOW.apex) / 2 - 0.4, -HALF + 0.9);
+  hoverLight.color.set(kart.driver.color);
+  hoverLight.position.set(WINDOW.x, WINDOW.sill + 0.6, -HALF + 1.2);
+  flyTo(sill, sill.clone().add(focus.clone().sub(sill).normalize().multiplyScalar(1.5)), 1.1);
+  document.body.classList.add("is-chosen");
+  document.body.style.setProperty("--glow", kart.driver.color);
+  setTimeout(() => { window.location.href = MEADOW_URL; }, reduceMotion ? 150 : 1250);
+}
+
 let pointerDriven = false;
 
 function placeLabel(event) {
@@ -275,8 +326,10 @@ renderer.domElement.addEventListener("pointermove", (e) => {
     placeLabel(e);
     const sw = pick(e);
     const onCrest = pickCrest();
+    const kart = sw || onCrest ? null : pickKart();
     setHovered(onCrest ? null : sw);
     setCrestHover(onCrest);
+    setKartHover(kart);
   }
 });
 renderer.domElement.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
@@ -285,15 +338,20 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const sw = pick(e);
   if (pickCrest()) { placeLabel(e); setCrestHover(true); chooseCrest(); }
   else if (sw) { placeLabel(e); choose(sw); }
+  else {
+    // the karts are moving targets: a click also counts for the one last highlighted
+    const kart = pickKart() || kartHovered;
+    if (kart) { placeLabel(e); chooseKart(kart); }
+  }
 });
-renderer.domElement.addEventListener("pointerleave", () => { setHovered(null); setCrestHover(false); });
+renderer.domElement.addEventListener("pointerleave", () => { setHovered(null); setCrestHover(false); setKartHover(null); });
 
 // double-click anything to walk up and inspect it
 renderer.domElement.addEventListener("dblclick", (e) => {
   const rect = renderer.domElement.getBoundingClientRect();
   pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
-  const hit = raycaster.intersectObjects(scene.children, true).find((h) => h.object.visible && h.object.material && h.object.material.visible !== false && !(h.object.material.blending === THREE.AdditiveBlending));
+  const hit = raycaster.intersectObjects(scene.children.filter((o) => o !== meadow.group), true).find((h) => h.object.visible && h.object.material && h.object.material.visible !== false && !(h.object.material.blending === THREE.AdditiveBlending));
   if (!hit) return;
   const dir = camera.position.clone().sub(hit.point).normalize();
   flyTo(hit.point.clone().add(dir.multiplyScalar(2.2)), hit.point, 1.2);
@@ -318,6 +376,8 @@ window.addEventListener("pageshow", (e) => {
   chosen = null;
   crestHovered = false;
   crest.setHover(false);
+  kartHovered = null;
+  meadow.setHover(null);
   document.body.classList.remove("is-chosen");
   swords.forEach((s) => { s.target = 0.35; s.liftTarget = 0; });
   setHovered(null);
@@ -347,6 +407,8 @@ function frame() {
 
   flames.forEach((m) => (m.uniforms.uTime.value = t));
   animated.forEach((fn) => fn(t, dt));
+  meadow.sky.uniforms.uTime.value = t;
+  meadow.update(t, dt);
   let moving = false;
   swords.forEach((s) => { if (updateSword(s, t, dt, camera)) moving = true; });
   if (moving) renderer.shadowMap.needsUpdate = true;
